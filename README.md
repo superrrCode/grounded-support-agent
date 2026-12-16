@@ -4,12 +4,24 @@ A customer-support agent that answers from the shop's own documents, looks up or
 
 **Stack:** Python, LangGraph, FastAPI, Docker, Groq (optional)
 
+[![CI](https://github.com/superrrCode/grounded-support-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/superrrCode/grounded-support-agent/actions)
+
+| Answers with its sources | Refuses another customer's order |
+| --- | --- |
+| ![Answer with sources](docs/support-answer.png) | ![Order not shown to the wrong email](docs/support-privacy.png) |
+
+A separate [54-case stress test](https://github.com/superrrCode/agent-report-card) found that it handles plain questions well (12/12) and reworded ones badly (1/12).
+
 ## How it works
 
-```
-question -> route -> order number?  -> order lookup (email must match)
-                  -> suspicious?    -> human
-                  -> otherwise      -> search docs -> answer -> check -> reply, or human
+```mermaid
+flowchart LR
+  Q[Question] --> R{Route}
+  R -->|order number| O[Order lookup, email must match]
+  R -->|suspicious| H[Human]
+  R -->|otherwise| S[Search documents] --> A[Answer] --> C{Check}
+  C -->|supported| Y[Reply]
+  C -->|not supported| H
 ```
 
 ## Run it
