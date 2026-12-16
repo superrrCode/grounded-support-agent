@@ -1,0 +1,52 @@
+# Grounded Support Agent
+
+A customer-support agent that answers from the shop's own documents, looks up orders, and hands the question to a human when it isn't sure. All shop data here is invented.
+
+**Stack:** Python, LangGraph, FastAPI, Docker, Groq (optional)
+
+## How it works
+
+```
+question -> route -> order number?  -> order lookup (email must match)
+                  -> suspicious?    -> human
+                  -> otherwise      -> search docs -> answer -> check -> reply, or human
+```
+
+## Run it
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload                       # open http://localhost:8000
+```
+
+It runs without any API key: it then replies by quoting the matching passage. Set `GROQ_API_KEY` to have a model write the reply.
+
+## Results
+
+`python -m evals.run`, without an LLM, on 24 hand-written questions:
+
+| Measure | Score |
+| --- | --- |
+| Answered from the right section | 12 / 16 |
+| Correctly handed to a human | 8 / 8 |
+
+The four misses are reworded questions ("Money back how soon?"), where keyword-based search fails. The set is small and written alongside the documents, so treat the scores as a regression check, not a benchmark.
+
+## Design decisions
+
+- **Hand off rather than guess.** Weak matches, model refusals and numbers not found in the sources all go to a human.
+- **Order privacy.** An unknown order and someone else's order get the same reply.
+- **No vector database.** Twelve passages don't need one, and BM25 plus TF-IDF scores are easy to explain.
+- **Works when the model is down.** A failed model call falls back to the passage.
+
+## Limitations
+
+- Matching an email address is not real authentication.
+- The prompt-injection filter is a short pattern list and is easy to get around.
+- The number check does not catch wrong statements that contain no numbers.
+- English only, single-turn, no conversation memory.
+
+## Next
+
+Add embedding search and measure whether it fixes the four reworded questions.

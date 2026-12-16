@@ -1,0 +1,5 @@
+{
+  "ORD-1001": {"status": "processing", "item": "Desk lamp", "eta": "2026-12-22", "email": "asha@example.com"},
+  "ORD-1002": {"status": "dispatched", "item": "Bluetooth speaker", "eta": "2026-12-18", "email": "ravi@example.com"},
+  "ORD-1003": {"status": "delivered", "item": "Water bottle", "eta": "2026-12-09", "email": "meera@example.com"}
+}
