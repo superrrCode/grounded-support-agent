@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Incident Ops — Incident triage</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <aside class="rail">
+    <div class="brand"><div class="brand-mark">✳</div><span>Incident Ops</span></div>
+    <div class="workspace"><span class="online-dot"></span> Sandbox workspace</div>
+    <nav><a class="selected" href="#investigation">Investigation</a><a href="#history">Run history</a><a href="/openapi.json">API schema</a></nav>
+    <div class="rail-bottom"><strong>Simulation only</strong><p>No production systems are connected. All telemetry is synthetic.</p></div>
+  </aside>
+  <main>
+    <header class="topbar"><div><span class="eyebrow">Operations / Investigation</span><h1>Incident investigation</h1></div><span id="mode" class="mode">Connecting…</span></header>
+    <section class="hero" id="investigation">
+      <div><h2>Investigate before you act.</h2><p>Collect independent evidence, identify a supported root cause, and review a remediation simulation.</p></div>
+      <div class="controls"><label for="scenario">Incident scenario</label><select id="scenario" disabled><option>Loading scenarios…</option></select><button id="analyze" disabled>Run investigation <span aria-hidden="true">→</span></button></div>
+      <p id="scenario-description" class="scenario-description"></p>
+    </section>
+    <div id="notice" role="status" aria-live="polite" class="notice" hidden></div>
+    <section id="result" hidden>
+      <div class="section-heading"><h2>Investigation overview</h2><span id="run-id" class="muted mono"></span></div>
+      <div class="stat-grid" id="stats"></div>
+      <div class="report-grid">
+        <article class="panel diagnosis">
+          <div class="section-heading"><h3>Diagnosis</h3><span id="severity" class="badge"></span></div>
+          <h2 id="diagnosis"></h2><p id="explanation"></p><div id="citations" class="chips"></div>
+          <div class="proposal" id="proposal"></div>
+        </article>
+        <article class="panel trace">
+          <div class="section-heading"><h3>Tool execution</h3><span class="muted">Read-only</span></div>
+          <ol id="trace"></ol><div class="trace-foot" id="trace-foot"></div>
+        </article>
+      </div>
+      <div class="section-heading"><h2>Evidence</h2><span class="muted">Sources used by the policy</span></div>
+      <div class="evidence-grid" id="evidence"></div>
+      <article class="panel audit"><h3>Audit trail</h3><ol id="audit"></ol></article>
+    </section>
+    <section class="history-section" id="history"><div class="section-heading"><h2>Recent investigations</h2><button class="quiet" id="refresh">Refresh</button></div><div id="history-list" class="history-list" aria-live="polite"></div></section>
+    <footer>Local portfolio demonstration · Synthetic scenarios · No real remediation</footer>
+  </main>
+</body>
+</html>
