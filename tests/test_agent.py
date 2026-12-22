@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.agent import HANDOFF, build_agent
 from app.main import app
+from app.retrieval import Index, load_chunks
 from evals.run import evaluate
 
 client = TestClient(app)
@@ -51,3 +52,33 @@ def test_api():
 
 def test_eval_score_does_not_regress():
     assert evaluate()["accuracy"] >= 0.8
+
+
+def test_quotes_the_passage_that_matched():
+    out = ask(build_agent(), "Can I return a gift card?")
+    assert out["passages"][0]["heading"] == "Items that cannot be returned"
+
+
+def test_policy_question_about_an_order_is_not_answered_with_its_status():
+    out = ask(build_agent(), "Can I return the speaker from ORD-1002?", "ravi@example.com")
+    assert out["escalated"] and "dispatched" not in out["answer"]
+
+
+def test_false_claim_without_numbers_is_blocked():
+    lie = "Yes, you can return gift cards any time for a full cash refund."
+    out = ask(build_agent(lambda q, p: lie), "Can I return a gift card?")
+    assert out["escalated"] and out["answer"] == HANDOFF
+
+
+def test_dropping_a_not_is_blocked():
+    out = ask(build_agent(lambda q, p: "Gift cards and custom-printed items can be returned."),
+              "Can I return a gift card?")
+    assert out["escalated"]
+
+
+def test_meaning_search_can_open_the_gate():
+    """A fake embedder stands in for the model, so CI needs no download."""
+    def embed(texts):
+        return [[1.0, 0.0] if "refund" in t.lower() or "money back" in t.lower() else [0.0, 1.0] for t in texts]
+    out = ask(build_agent(index=Index(load_chunks(), embed)), "Money back how soon?")
+    assert not out["escalated"] and "5 to 7" in out["answer"]

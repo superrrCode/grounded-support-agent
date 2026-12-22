@@ -1,0 +1,16 @@
+{"question": "How long do I have to bring a purchase back?", "expect": "Return window"}
+{"question": "When is my reimbursement due?", "expect": "Refund timing"}
+{"question": "What do you charge to ship?", "expect": "Shipping charges"}
+{"question": "The box was crushed in transit", "expect": "Damaged parcels"}
+{"question": "I moved house, send it somewhere else", "expect": "Changing the delivery address"}
+{"question": "Can I pay with a credit card?", "expect": "Payment methods"}
+{"question": "I can't sign in to my account", "expect": "Password reset"}
+{"question": "My gadget broke, is it covered?", "expect": "Warranty"}
+{"question": "Stop my purchase before it ships", "expect": "Cancelling an order"}
+{"question": "How fast will it arrive?", "expect": "Delivery times"}
+{"question": "Can you recommend a good movie?", "expect": null}
+{"question": "What is the weather today?", "expect": null}
+{"question": "Do you offer home loans?", "expect": null}
+{"question": "Can you fix my car engine?", "expect": null}
+{"question": "Who is your chief executive?", "expect": null}
+{"question": "Do you deliver pizza recipes?", "expect": null}

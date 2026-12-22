@@ -9,6 +9,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from .semantic import cosine as dense_cosine
+
 DOCS = Path(__file__).resolve().parent.parent / "data" / "docs"
 STOP = set("a an and any are at be been but by can cannot could do does for from get got has have how i if in is it its me my "
            "not of on or our please so than that the their there they this to us was we what when where which who "
@@ -38,8 +40,10 @@ def load_chunks(folder: Path = DOCS) -> list[Chunk]:
 
 
 class Index:
-    def __init__(self, chunks: list[Chunk]):
+    def __init__(self, chunks: list[Chunk], embed=None):
         self.chunks = chunks
+        self.embed = embed
+        self.dense = embed([f"{c.heading}. {c.text}" for c in chunks]) if embed else None
         self.tf = [Counter(tokens(f"{c.heading} {c.heading} {c.text}")) for c in chunks]
         self.avg_len = sum(sum(t.values()) for t in self.tf) / len(self.tf)
         df = Counter(w for t in self.tf for w in t)
@@ -63,12 +67,22 @@ class Index:
         q_vec = self._vector(Counter(query))
         bm25 = [self._bm25(query, i) for i in range(len(self.chunks))]
         cosine = [sum(v * vec.get(w, 0) for w, v in q_vec.items()) for vec in self.vectors]
+        rankings = [bm25, cosine]
+        if self.dense:
+            rankings.append(self.similarity(question))
         fused = Counter()
-        for scores in (bm25, cosine):
+        for scores in rankings:
             ranked = sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: -scores[i])
             for rank, i in enumerate(ranked):
                 fused[i] += 1 / (60 + rank)
         return [(self.chunks[i], s) for i, s in fused.most_common(k)]
+
+    def similarity(self, question: str) -> list[float]:
+        """Meaning-based score per chunk. All zeros when no embedding model is loaded."""
+        if not self.embed:
+            return [0.0] * len(self.chunks)
+        vector = self.embed([question])[0]
+        return [dense_cosine(vector, d) for d in self.dense]
 
     def coverage(self, question: str, chunk: Chunk) -> float:
         """Share of the question's words found in the chunk. Low means "don't answer"."""
