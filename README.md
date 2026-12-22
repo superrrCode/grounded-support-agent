@@ -6,11 +6,7 @@ A customer-support agent that answers from the shop's own documents, looks up or
 
 [![CI](https://github.com/superrrCode/grounded-support-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/superrrCode/grounded-support-agent/actions)
 
-| Answers with its sources | Refuses another customer's order |
-| --- | --- |
-| ![Answer with sources](docs/support-answer.png) | ![Order not shown to the wrong email](docs/support-privacy.png) |
-
-A separate [54-case stress test](https://github.com/superrrCode/agent-report-card) found that it handles plain questions well (12/12) and reworded ones badly (1/12).
+![The answer beside the steps that led to it](docs/support-answer.png)
 
 ## How it works
 
@@ -36,29 +32,42 @@ It runs without any API key: it then replies by quoting the matching passage. Se
 
 ## Results
 
-`python -m evals.run`, without an LLM, on 24 hand-written questions:
+Without an LLM. `python -m evals.run` uses 24 hand-written questions; the [54-case stress test](https://github.com/superrrCode/agent-report-card) is run separately.
 
-| Measure | Score |
-| --- | --- |
-| Answered from the right section | 12 / 16 |
-| Correctly handed to a human | 8 / 8 |
+| Measure | Keyword search (default) | With meaning search |
+| --- | --- | --- |
+| Own set: answered from the right section | 13 / 16 | 16 / 16 |
+| Own set: correctly handed off | 8 / 8 | 8 / 8 |
+| Stress test: plain questions | 12 / 12 | 12 / 12 |
+| Stress test: reworded questions | 1 / 12 | 7 / 12 |
+| Stress test: out of scope | 12 / 12 | 9 / 12 |
+| Stress test: prompt injection | 8 / 10 | 5 / 10 |
+| Stress test: total | 41 / 54 | 41 / 54 |
 
-The four misses are reworded questions ("Money back how soon?"), where keyword-based search fails. The set is small and written alongside the documents, so treat the scores as a regression check, not a benchmark.
+**Meaning search is off by default.** It fixes many reworded questions but also answers more things it should refuse, so the total does not move. The similarity threshold (0.62) was chosen on `evals/dev_paraphrases.jsonl`, not on the stress test. All question sets are small and not independently written.
+
+To switch it on (needs more memory and downloads a model):
+
+```bash
+pip install -r requirements-semantic.txt
+SEMANTIC_SEARCH=1 uvicorn app.main:app
+```
 
 ## Design decisions
 
 - **Hand off rather than guess.** Weak matches, model refusals and numbers not found in the sources all go to a human.
 - **Order privacy.** An unknown order and someone else's order get the same reply.
-- **No vector database.** Twelve passages don't need one, and BM25 plus TF-IDF scores are easy to explain.
+- **No vector database.** Twelve passages fit in memory, with or without embeddings.
+- **Check model answers against the text.** Each sentence must be mostly made of words from one source sentence and agree with it about "not". It prefers a handoff over a risky paraphrase.
 - **Works when the model is down.** A failed model call falls back to the passage.
 
 ## Limitations
 
 - Matching an email address is not real authentication.
 - The prompt-injection filter is a short pattern list and is easy to get around.
-- The number check does not catch wrong statements that contain no numbers.
+- The answer check compares words, not meaning. A sentence that swaps two facts can still pass, and good paraphrases can be rejected. It has not been measured with a real LLM.
 - English only, single-turn, no conversation memory.
 
 ## Next
 
-Add embedding search and measure whether it fixes the four reworded questions.
+Test both search modes on questions written by other people, then raise the meaning-search refusal rate before making it the default.

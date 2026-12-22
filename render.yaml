@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: grounded-support-agent
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
