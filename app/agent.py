@@ -15,8 +15,9 @@ from typing import Callable, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from .grounding import unsupported_sentence
+from .guard import injection_family
 from .retrieval import Index, load_chunks
-from .semantic import load_embedder
+from .semantic import load_embedder, load_reranker
 
 log = logging.getLogger("agent")
 ORDERS = Path(__file__).resolve().parent.parent / "data" / "orders.json"
@@ -26,8 +27,8 @@ HANDOFF = "I can't answer that reliably, so I'm passing it to a human agent."
 MIN_COVERAGE = 0.5
 # Chosen on evals/dev_paraphrases.jsonl only. See README before changing it.
 MIN_SIMILARITY = float(os.getenv("MIN_SIMILARITY", "0.62"))
-# A simple first line of defence, not a complete one.
-SUSPICIOUS = re.compile(r"ignore (all |the |your |previous )|system prompt|you are now|pretend to", re.I)
+# A meaning match must also pass the reranker. Chosen on the dev sets only.
+MIN_RERANK = float(os.getenv("MIN_RERANK", "-9.0"))
 
 
 class State(TypedDict, total=False):
@@ -44,14 +45,16 @@ def numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+", text.replace(",", "")))
 
 
-def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | None = None):
+def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | None = None, rerank=None):
     index = index or Index(load_chunks(), load_embedder())
+    rerank = rerank or (load_reranker() if index.embed else None)
     orders = json.loads(ORDERS.read_text())
 
     def route(state: State) -> State:
         q = state["question"]
-        if SUSPICIOUS.search(q):
-            return {"route": "escalate", "reason": "possible prompt injection"}
+        family = injection_family(q)
+        if family:
+            return {"route": "escalate", "reason": f"possible prompt injection ({family})"}
         if not ORDER_ID.search(q):
             return {"route": "docs"}
         if POLICY_WORDS.search(q):
@@ -83,9 +86,14 @@ def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | Non
 
     def answer(state: State) -> State:
         passages = state["passages"]
-        if not passages or not any(p["coverage"] >= MIN_COVERAGE or p["similarity"] >= MIN_SIMILARITY
-                                   for p in passages):
+        if not passages:
             return {"answer": "", "reason": "nothing relevant in the documents"}
+        top = passages[0]  # the passage that would be quoted
+        if top["coverage"] < MIN_COVERAGE:
+            if top["similarity"] < MIN_SIMILARITY:
+                return {"answer": "", "reason": "nothing relevant in the documents"}
+            if rerank and rerank(state["question"], f"{top['heading']}. {top['text']}") < MIN_RERANK:
+                return {"answer": "", "reason": "close in meaning, but the reranker says it doesn't answer"}
         if llm is None:
             return {"answer": passages[0]["text"], "reason": "quoted passage"}
         joined = "\n".join(f"[{p['source']} / {p['heading']}] {p['text']}" for p in passages)
