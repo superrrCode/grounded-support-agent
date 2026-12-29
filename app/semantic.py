@@ -17,6 +17,13 @@ def enabled() -> bool:
 
 
 _CACHE: dict = {}
+_MEMOS: list[dict] = []
+
+
+def clear_memos() -> None:
+    """Forget cached vectors and scores (keeps the models). Used so latency is measured cold."""
+    for memo in _MEMOS:
+        memo.clear()
 
 
 def load_embedder(force: bool = False):
@@ -28,6 +35,7 @@ def load_embedder(force: bool = False):
 
         model = TextEmbedding(EMBED_MODEL)
         memo: dict[str, list[float]] = {}
+        _MEMOS.append(memo)
 
         def embed(texts):
             todo = [t for t in texts if t not in memo]
@@ -47,6 +55,7 @@ def load_reranker(force: bool = False):
 
         model = TextCrossEncoder(RERANK_MODEL)
         memo: dict[tuple[str, str], float] = {}
+        _MEMOS.append(memo)
 
         def rerank(question, passage):
             if (question, passage) not in memo:

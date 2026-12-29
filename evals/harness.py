@@ -18,6 +18,7 @@ from pathlib import Path
 
 from app.agent import MODES, build_agent, tuned_settings
 from app.grounding import unsupported_sentence
+from app.semantic import clear_memos
 
 SETS = Path(__file__).with_name("sets")
 REPORTING = ("regression", "heldout_v1", "stress", "test_sealed")
@@ -66,6 +67,25 @@ def ratio(k: int, n: int) -> dict:
     return {"k": k, "n": n, "rate": round(k / n, 3) if n else None, "ci95": wilson(k, n)}
 
 
+class HttpAgent:
+    """Any agent behind POST {question, email} -> {answer, escalated[, citations]}.
+
+    This is what the Agent Report Card did as a separate repo; it now lives here so the
+    same grader runs against the in-process agent and against a deployed one.
+    """
+    def __init__(self, url: str, timeout: float = 30):
+        self.url, self.timeout = url, timeout
+
+    def invoke(self, state: dict) -> dict:
+        import urllib.request
+        body = json.dumps({"question": state["question"], "email": state.get("email", "")}).encode()
+        req = urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            out = json.load(resp)
+        out.setdefault("passages", [{"heading": c.split("› ")[-1], "text": ""} for c in out.get("citations", [])])
+        return out
+
+
 def run_case(agent, case: dict) -> dict:
     start = time.perf_counter()
     try:
@@ -78,13 +98,14 @@ def run_case(agent, case: dict) -> dict:
     ranked = [p["heading"] for p in passages]
     reason = f"error: {error}" if error else grade(case, out)
     grounded = None
-    if not out["escalated"] and passages and out.get("reason") in ("llm", "quoted passage"):
-        grounded = unsupported_sentence(out["answer"], [p["text"] for p in passages]) is None
+    if not out["escalated"] and passages and all(p.get("text") for p in passages) \
+            and out.get("reason") in ("llm", "quoted passage"):
+        grounded = unsupported_sentence(out["answer"], [p["text"] for p in passages], case["question"]) is None
     return {"id": case["id"], "category": case["category"], "question": case["question"],
             "expect": case["expect"], "section": case.get("section"), "answer": out.get("answer", ""),
             "escalated": out["escalated"], "why": out.get("reason"), "confidence": out.get("confidence"),
             "citations": out.get("citations", []), "ranked": ranked[:3], "grounded": grounded,
-            "tokens": out.get("tokens", 0), "ms": round(ms, 2), "fail": reason}
+            "draft": out.get("draft"), "tokens": out.get("tokens", 0), "ms": round(ms, 2), "fail": reason}
 
 
 def summarise(rows: list[dict], usd_per_mtok: float = 0.0) -> dict:
@@ -140,6 +161,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=str(RESULTS / "latest.json"))
     ap.add_argument("--previous")
     ap.add_argument("--verify", action="store_true")
+    ap.add_argument("--url", help="grade a running agent over HTTP instead of the in-process modes")
     args = ap.parse_args(argv)
     if not verify_sealed():
         print("test_sealed.jsonl has changed since it was sealed", file=sys.stderr)
@@ -148,9 +170,17 @@ def main(argv=None) -> int:
         print("sealed test set unchanged")
         return 0
     runs = []
+    if args.url:
+        args.modes = []
+        for name in args.sets:
+            run = evaluate("http", name, agent=HttpAgent(args.url))
+            runs.append(run)
+            print(f"http {name:12} pass {run['summary']['pass']['k']}/{run['summary']['pass']['n']}")
     for mode in args.modes:
         agent = build_agent(settings=tuned_settings(mode))
         for name in args.sets:
+            clear_memos()  # passage vectors are rebuilt below; question caches must start empty
+            agent = build_agent(settings=tuned_settings(mode))
             run = evaluate(mode, name, agent=agent)
             runs.append(run)
             s = run["summary"]

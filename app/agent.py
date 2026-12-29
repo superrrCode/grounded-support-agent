@@ -74,6 +74,7 @@ class State(TypedDict, total=False):
     reason: str
     confidence: float
     citations: list[str]
+    draft: str  # what the model wrote, kept for audits even when it is not shown
 
 
 def numbers(text: str) -> set[str]:
@@ -176,18 +177,21 @@ def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | Non
                     "confidence": round(conf, 3), "citations": [cite]}
         cited = sorted({int(n) for n in re.findall(r"\[(\d)\]", text) if 0 < int(n) <= len(used)})
         citations = [f"{used[i - 1]['source']} › {used[i - 1]['heading']}" for i in cited] or [cite]
-        return {"answer": re.sub(r"\s*\[\d\]", "", text).strip(), "reason": "llm",
+        clean = re.sub(r"\s*\[\d\]", "", text).strip()
+        return {"answer": clean, "draft": clean, "reason": "llm",
                 "confidence": round(conf, 3), "citations": citations}
 
     def check(state: State) -> State:
         """Reject empty replies, refusals, and claims the passages do not back up."""
         text = state.get("answer", "")
-        if not text or "ESCALATE" in text:
-            return {"escalated": True, "reason": state.get("reason") or "model declined"}
+        if not text:
+            return {"escalated": True, "reason": state.get("reason") or "no answer"}
+        if "ESCALATE" in text:
+            return {"escalated": True, "reason": "model declined"}
         source = " ".join(p["text"] for p in state["passages"])
-        if numbers(text) - numbers(source):
+        if numbers(text) - numbers(source) - numbers(state["question"]):
             return {"escalated": True, "reason": "answer contained an unsupported number"}
-        if state.get("reason") == "llm" and unsupported_sentence(text, [p["text"] for p in state["passages"]]):
+        if state.get("reason") == "llm" and unsupported_sentence(text, [p["text"] for p in state["passages"]], state["question"]):
             return {"escalated": True, "reason": "answer was not supported by the passages"}
         return {"escalated": False}
 
