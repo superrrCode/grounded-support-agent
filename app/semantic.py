@@ -9,31 +9,51 @@ Two small local models, no API key:
 import os
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
-RERANK_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
+RERANK_MODEL = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3-int8")
 
 
 def enabled() -> bool:
-    return os.getenv("SEMANTIC_SEARCH") == "1"
+    return os.getenv("SEMANTIC_SEARCH") == "1" or os.getenv("RETRIEVAL_MODE", "keyword") != "keyword"
 
 
-def load_embedder():
-    """Return a function(texts) -> unit vectors, or None when not switched on."""
-    if not enabled():
+_CACHE: dict = {}
+
+
+def load_embedder(force: bool = False):
+    """Return a cached function(texts) -> unit vectors, or None when not switched on."""
+    if not (force or enabled()):
         return None
-    from fastembed import TextEmbedding
+    if "embed" not in _CACHE:
+        from fastembed import TextEmbedding
 
-    model = TextEmbedding(EMBED_MODEL)
-    return lambda texts: [v.tolist() for v in model.embed(list(texts))]
+        model = TextEmbedding(EMBED_MODEL)
+        memo: dict[str, list[float]] = {}
+
+        def embed(texts):
+            todo = [t for t in texts if t not in memo]
+            for t, v in zip(todo, model.embed(todo)):
+                memo[t] = v.tolist()
+            return [memo[t] for t in texts]
+        _CACHE["embed"] = embed
+    return _CACHE["embed"]
 
 
-def load_reranker():
-    """Return a function(question, passage) -> relevance score, or None when not switched on."""
-    if not enabled():
+def load_reranker(force: bool = False):
+    """Return a function(question, passage) -> relevance logit, or None when not switched on."""
+    if not (force or enabled()):
         return None
-    from fastembed.rerank.cross_encoder import TextCrossEncoder
+    if "rerank" not in _CACHE:
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-    model = TextCrossEncoder(RERANK_MODEL)
-    return lambda question, passage: float(next(iter(model.rerank(question, [passage]))))
+        model = TextCrossEncoder(RERANK_MODEL)
+        memo: dict[tuple[str, str], float] = {}
+
+        def rerank(question, passage):
+            if (question, passage) not in memo:
+                memo[question, passage] = float(next(iter(model.rerank(question, [passage]))))
+            return memo[question, passage]
+        _CACHE["rerank"] = rerank
+    return _CACHE["rerank"]
 
 
 def cosine(a, b) -> float:

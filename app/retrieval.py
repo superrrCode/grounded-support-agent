@@ -61,14 +61,25 @@ class Index:
         length = k1 * (1 - b + b * sum(tf.values()) / self.avg_len)
         return sum(self.idf.get(w, 0) * tf[w] * (k1 + 1) / (tf[w] + length) for w in query if w in tf)
 
-    def search(self, question: str, k: int = 3) -> list[tuple[Chunk, float]]:
-        """Return up to k chunks, ranked by reciprocal rank fusion of both scores."""
+    def search(self, question: str, k: int = 3, mode: str = "hybrid") -> list[tuple[Chunk, float]]:
+        """Return up to k chunks.
+
+        mode "keyword": reciprocal rank fusion of BM25 and TF-IDF cosine.
+        mode "semantic": embedding similarity only (needs an embedding model).
+        mode "hybrid": fusion of all three; falls back to keyword without embeddings.
+        """
+        if mode == "semantic":
+            if not self.dense:
+                raise ValueError("semantic mode needs an embedding model")
+            scores = self.similarity(question)
+            order = sorted(range(len(self.chunks)), key=lambda i: -scores[i])[:k]
+            return [(self.chunks[i], scores[i]) for i in order]
         query = tokens(question)
         q_vec = self._vector(Counter(query))
         bm25 = [self._bm25(query, i) for i in range(len(self.chunks))]
         cosine = [sum(v * vec.get(w, 0) for w, v in q_vec.items()) for vec in self.vectors]
         rankings = [bm25, cosine]
-        if self.dense:
+        if self.dense and mode != "keyword":
             rankings.append(self.similarity(question))
         fused = Counter()
         for scores in rankings:

@@ -4,11 +4,17 @@
           -> retrieve -> answer -> check -> END
                                          -> escalate -> END
           -> escalate -> END
+
+Retrieval runs in one of four modes so they can be compared on the same questions
+(see evals/harness.py). Each mode has its own confidence gate; the thresholds were
+picked on evals/sets/dev.jsonl only (evals/tune.py).
 """
 import json
 import logging
+import math
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, TypedDict
 
@@ -24,11 +30,38 @@ ORDERS = Path(__file__).resolve().parent.parent / "data" / "orders.json"
 ORDER_ID = re.compile(r"\bORD-\d{4}\b", re.I)
 POLICY_WORDS = re.compile(r"\b(return|refund|warranty|cancel|damaged|broken|address|exchange)\w*", re.I)
 HANDOFF = "I can't answer that reliably, so I'm passing it to a human agent."
-MIN_COVERAGE = 0.5
-# Chosen on evals/dev_paraphrases.jsonl only. See README before changing it.
-MIN_SIMILARITY = float(os.getenv("MIN_SIMILARITY", "0.62"))
-# A meaning match must also pass the reranker. Chosen on the dev sets only.
-MIN_RERANK = float(os.getenv("MIN_RERANK", "-9.0"))
+MODES = ("keyword", "semantic", "hybrid", "hybrid_rerank")
+
+
+@dataclass
+class Settings:
+    """Confidence thresholds. Defaults are the values chosen on the dev set (evals/tune.py)."""
+    mode: str = "keyword"
+    min_coverage: float = 0.5      # share of question words found in the passage (keyword gate)
+    min_similarity: float = 0.62   # embedding cosine (semantic / hybrid gate)
+    min_rerank: float = 0.0        # cross-encoder logit (hybrid_rerank gate)
+    min_margin: float = 0.0        # top-1 minus top-2 rerank score from another section; below = ambiguous
+    candidates: int = 5            # passages the reranker sees
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        s = cls(mode=os.getenv("RETRIEVAL_MODE", "keyword"))
+        for name in ("min_coverage", "min_similarity", "min_rerank", "min_margin"):
+            if os.getenv(name.upper()):
+                setattr(s, name, float(os.environ[name.upper()]))
+        return s
+
+
+TUNED = Path(__file__).with_name("thresholds.json")
+
+
+def tuned_settings(mode: str) -> Settings:
+    """Settings for a mode, with the thresholds evals/tune.py wrote (dev set only)."""
+    s = Settings(mode=mode)
+    if TUNED.exists():
+        for k, v in json.loads(TUNED.read_text()).get(mode, {}).items():
+            setattr(s, k, v)
+    return s
 
 
 class State(TypedDict, total=False):
@@ -39,15 +72,27 @@ class State(TypedDict, total=False):
     answer: str
     escalated: bool
     reason: str
+    confidence: float
+    citations: list[str]
 
 
 def numbers(text: str) -> set[str]:
     return set(re.findall(r"\d+", text.replace(",", "")))
 
 
-def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | None = None, rerank=None):
-    index = index or Index(load_chunks(), load_embedder())
-    rerank = rerank or (load_reranker() if index.embed else None)
+def sigmoid(x: float) -> float:
+    return 1 / (1 + math.exp(-x))
+
+
+def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | None = None,
+                rerank=None, settings: Settings | None = None):
+    settings = settings or Settings.from_env()
+    if settings.mode not in MODES:
+        raise ValueError(f"unknown mode {settings.mode!r}; use one of {MODES}")
+    needs_models = settings.mode != "keyword"
+    index = index or Index(load_chunks(), load_embedder(force=needs_models))
+    if settings.mode == "hybrid_rerank":
+        rerank = rerank or load_reranker(force=True)
     orders = json.loads(ORDERS.read_text())
 
     def route(state: State) -> State:
@@ -68,46 +113,77 @@ def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | Non
         # Same reply for "unknown" and "not yours", so order IDs can't be probed.
         if not order or order["email"] != state.get("email", "").strip().lower():
             return {"answer": "I couldn't find that order for this email address.", "escalated": False,
-                    "reason": "order not matched"}
+                    "reason": "order not matched", "confidence": 1.0}
         return {"answer": f"Order {order_id} ({order['item']}) is {order['status']}. "
-                          f"Expected date: {order['eta']}.", "escalated": False, "reason": "order found"}
+                          f"Expected date: {order['eta']}.", "escalated": False, "reason": "order found",
+                "confidence": 1.0}
 
     def retrieve(state: State) -> State:
-        hits = index.search(state["question"])
-        similarity = dict(zip(index.chunks, index.similarity(state["question"])))
+        q = state["question"]
+        k = settings.candidates if settings.mode == "hybrid_rerank" else 3
+        hits = index.search(q, k=k, mode="hybrid" if settings.mode == "hybrid_rerank" else settings.mode)
+        sims = dict(zip(index.chunks, index.similarity(q))) if index.embed else {}
         passages = [{"source": c.source, "heading": c.heading, "text": c.text,
-                     "coverage": round(index.coverage(state["question"], c), 2),
-                     "similarity": round(similarity[c], 3)} for c, _ in hits]
-        # The passage that is quoted must be the one that passed the coverage gate.
-        # The sort is stable, so ties keep their search ranking.
-        # With an embedding model, meaning decides first; without one every similarity is 0.
-        passages.sort(key=lambda p: (-p["similarity"], -p["coverage"]))
+                     "coverage": round(index.coverage(q, c), 3),
+                     "similarity": round(sims.get(c, 0.0), 3)} for c, _ in hits]
+        if settings.mode == "hybrid_rerank":
+            for p in passages:
+                p["rerank"] = round(rerank(q, f"{p['heading']}. {p['text']}"), 3)
+            passages.sort(key=lambda p: -p["rerank"])
+        elif settings.mode in ("semantic", "hybrid") and index.embed:
+            passages.sort(key=lambda p: (-p["similarity"], -p["coverage"]))
+        else:
+            passages.sort(key=lambda p: -p["coverage"])  # stable: ties keep search order
         return {"passages": passages}
+
+    def gate(q: str, passages: list[dict]) -> tuple[bool, float, str]:
+        """Is the top passage good enough to answer from? Returns (ok, confidence, reason)."""
+        top = passages[0]
+        if settings.mode == "keyword":
+            return top["coverage"] >= settings.min_coverage, top["coverage"], "too few question words in the passage"
+        if settings.mode == "semantic":
+            return top["similarity"] >= settings.min_similarity, top["similarity"], "nothing close in meaning"
+        if settings.mode == "hybrid":
+            ok = top["coverage"] >= settings.min_coverage or top["similarity"] >= settings.min_similarity
+            return ok, max(top["coverage"], top["similarity"]), "weak keyword and meaning match"
+        conf = sigmoid(top["rerank"])
+        if top["rerank"] < settings.min_rerank:
+            return False, conf, "the reranker says no passage answers it"
+        rival = next((p for p in passages[1:] if p["heading"] != top["heading"]), None)
+        if rival and top["rerank"] - rival["rerank"] < settings.min_margin:
+            return False, conf, f"ambiguous between '{top['heading']}' and '{rival['heading']}'"
+        return True, conf, ""
 
     def answer(state: State) -> State:
         passages = state["passages"]
         if not passages:
-            return {"answer": "", "reason": "nothing relevant in the documents"}
-        top = passages[0]  # the passage that would be quoted
-        if top["coverage"] < MIN_COVERAGE:
-            if top["similarity"] < MIN_SIMILARITY:
-                return {"answer": "", "reason": "nothing relevant in the documents"}
-            if rerank and rerank(state["question"], f"{top['heading']}. {top['text']}") < MIN_RERANK:
-                return {"answer": "", "reason": "close in meaning, but the reranker says it doesn't answer"}
+            return {"answer": "", "reason": "nothing relevant in the documents", "confidence": 0.0}
+        ok, conf, why = gate(state["question"], passages)
+        if not ok:
+            return {"answer": "", "reason": why, "confidence": round(conf, 3)}
+        top = passages[0]
+        cite = f"{top['source']} › {top['heading']}"
         if llm is None:
-            return {"answer": passages[0]["text"], "reason": "quoted passage"}
-        joined = "\n".join(f"[{p['source']} / {p['heading']}] {p['text']}" for p in passages)
+            return {"answer": top["text"], "reason": "quoted passage", "confidence": round(conf, 3),
+                    "citations": [cite]}
+        used = passages[:2]
+        joined = "\n".join(f"[{i + 1}] ({p['source']} / {p['heading']}) {p['text']}" for i, p in enumerate(used))
         try:
-            return {"answer": llm(state["question"], joined), "reason": "llm"}
+            text = llm(state["question"], joined)
         except Exception:
             log.exception("LLM call failed")
-            return {"answer": passages[0]["text"], "reason": "llm failed, quoted passage"}
+            return {"answer": top["text"], "reason": "llm failed, quoted passage",
+                    "confidence": round(conf, 3), "citations": [cite]}
+        cited = sorted({int(n) for n in re.findall(r"\[(\d)\]", text) if 0 < int(n) <= len(used)})
+        citations = [f"{used[i - 1]['source']} › {used[i - 1]['heading']}" for i in cited] or [cite]
+        return {"answer": re.sub(r"\s*\[\d\]", "", text).strip(), "reason": "llm",
+                "confidence": round(conf, 3), "citations": citations}
 
     def check(state: State) -> State:
         """Reject empty replies, refusals, and claims the passages do not back up."""
         text = state.get("answer", "")
         if not text or "ESCALATE" in text:
-            return {"escalated": True, "reason": state.get("reason", "model declined")}
+            return {"escalated": True, "reason": state.get("reason") or "model declined"}
         source = " ".join(p["text"] for p in state["passages"])
         if numbers(text) - numbers(source):
             return {"escalated": True, "reason": "answer contained an unsupported number"}
@@ -116,7 +192,7 @@ def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | Non
         return {"escalated": False}
 
     def escalate(state: State) -> State:
-        return {"answer": HANDOFF, "escalated": True}
+        return {"answer": HANDOFF, "escalated": True, "citations": []}
 
     graph = StateGraph(State)
     for name, fn in [("route", route), ("order_lookup", order_lookup), ("retrieve", retrieve),
