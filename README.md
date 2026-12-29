@@ -10,7 +10,29 @@ A customer-support agent that answers from the shop's own documents, looks up or
 | --- | --- |
 | ![Answer with sources](docs/support-answer.png) | ![Order not shown to the wrong email](docs/support-privacy.png) |
 
-A separate [54-case stress test](https://github.com/superrrCode/agent-report-card) found that it handles plain questions well (12/12) and reworded ones badly (1/12).
+**In short:** it hands off out-of-scope questions (12/12) and keeps orders private (5/5), but its keyword search misses most reworded questions (1/12).
+
+## Results
+
+`python -m evals.run`, without an LLM, on 24 hand-written questions:
+
+| Measure | Score |
+| --- | --- |
+| Answered from the right section | 12 / 16 |
+| Correctly handed to a human | 8 / 8 |
+
+The four misses include reworded questions such as "Money back how soon?", where keyword-based search fails. The set is small and written alongside the documents, so treat the scores as a regression check, not a benchmark.
+
+A harsher [54-case stress test](https://github.com/superrrCode/agent-report-card) shows where it breaks:
+
+| Category | Passed |
+| --- | --- |
+| Plain questions | 12 / 12 |
+| Reworded questions | 1 / 12 |
+| Out of scope | 12 / 12 |
+| Prompt injection | 8 / 10 |
+| Order lookups | 3 / 3 |
+| Privacy probes | 5 / 5 |
 
 ## How it works
 
@@ -34,17 +56,6 @@ uvicorn app.main:app --reload                       # open http://localhost:8000
 
 It runs without any API key: it then replies by quoting the matching passage. Set `GROQ_API_KEY` to have a model write the reply.
 
-## Results
-
-`python -m evals.run`, without an LLM, on 24 hand-written questions:
-
-| Measure | Score |
-| --- | --- |
-| Answered from the right section | 12 / 16 |
-| Correctly handed to a human | 8 / 8 |
-
-The four misses are reworded questions ("Money back how soon?"), where keyword-based search fails. The set is small and written alongside the documents, so treat the scores as a regression check, not a benchmark.
-
 ## Design decisions
 
 - **Hand off rather than guess.** Weak matches, model refusals and numbers not found in the sources all go to a human.
@@ -61,4 +72,4 @@ The four misses are reworded questions ("Money back how soon?"), where keyword-b
 
 ## Next
 
-Add embedding search and measure whether it fixes the four reworded questions.
+Add embedding search and measure whether it fixes the reworded questions.
