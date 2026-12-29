@@ -71,6 +71,7 @@ const v=document.createElement('span');v.textContent=Math.round(p.coverage*100)+
 function trace(d){const r=d.reason||'';const out=[];
 if(r.startsWith('possible prompt injection'))return[step('Route',"Looks like an attempt to change the agent's instructions. Stopped before searching.",'stop')];
 if(r.startsWith('policy question'))return[step('Route','A policy question about one order. A person should check it.','stop')];
+if(r.startsWith('too vague')||r.startsWith('asks about more'))return[step('Route',r==='asks about more than one topic'?'Asks about two topics at once. A person can answer both properly.':'Doesn\'t say which policy or product it is about.','stop')];
 if(r.startsWith('order'))return[step('Route','Found an order number.','pass'),step('Order lookup',r==='order found'?'The email matches the order.':'No order for this email. Unknown and private orders get the same reply.',r==='order found'?'pass':'stop')];
 out.push(step('Route','A help-page question.','pass'));
 const gate=['nothing','too few','weak keyword','the reranker','ambiguous'];

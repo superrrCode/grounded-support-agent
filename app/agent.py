@@ -23,6 +23,7 @@ from langgraph.graph import END, START, StateGraph
 from .grounding import unsupported_sentence
 from .guard import injection_family
 from .retrieval import Index, load_chunks
+from .scope import topics, vague
 from .semantic import load_embedder, load_reranker
 
 log = logging.getLogger("agent")
@@ -42,6 +43,7 @@ class Settings:
     min_rerank: float = 0.0        # cross-encoder logit (hybrid_rerank gate)
     min_margin: float = 0.0        # top-1 minus top-2 rerank score from another section; below = ambiguous
     candidates: int = 5            # passages the reranker sees
+    clarify: bool = True           # round 2: hand off vague and two-topic questions (app/scope.py)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -102,6 +104,10 @@ def build_agent(llm: Callable[[str, str], str] | None = None, index: Index | Non
         if family:
             return {"route": "escalate", "reason": f"possible prompt injection ({family})"}
         if not ORDER_ID.search(q):
+            if settings.clarify and vague(q):
+                return {"route": "escalate", "reason": "too vague: no policy or product named"}
+            if settings.clarify and len(topics(q, index)) > 1:
+                return {"route": "escalate", "reason": "asks about more than one topic"}
             return {"route": "docs"}
         if POLICY_WORDS.search(q):
             # An order status is not an answer to "can I return it?".

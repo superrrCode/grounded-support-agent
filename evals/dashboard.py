@@ -15,7 +15,9 @@ LABEL = {"keyword": "Keyword (BM25 + TF-IDF)", "semantic": "Semantic (bge-small)
 METRICS = [("pass", "Cases passed"), ("answer_correct", "Answerable: correct answer"),
            ("retrieval_hit_at_1", "Retrieval hit@1"), ("handoff_recall", "Should hand off: did"),
            ("unsupported_or_wrong_answers", "Answers that were wrong or should not exist")]
-SET_NOTE = {"test_sealed": "Sealed test: written and committed before any configuration ran on it",
+SET_NOTE = {"test_sealed_v2": "Sealed test v2 (round 2): committed before the round-2 fixes were written",
+            "test_sealed": "Sealed test v1 (round 1): its failures shaped round 2, so it is no longer unseen",
+            "llm_test_sealed_v2": "Sealed test v2, LLM-written answers (after the grounding fix)",
             "stress": "Agent Report Card stress test (54 cases)",
             "heldout_v1": "First held-out set (seen once before this round)",
             "regression": "Original regression fixture", "llm_test_sealed": "Sealed test, LLM-written answers"}
@@ -69,7 +71,8 @@ def failures(runs, mode, set_name):
 
 def build(results: dict) -> str:
     runs = results["runs"]
-    sets = [s for s in ("test_sealed", "llm_test_sealed", "stress", "heldout_v1", "regression")
+    sets = [s for s in ("test_sealed_v2", "llm_test_sealed_v2", "test_sealed", "llm_test_sealed", "stress",
+                        "heldout_v1", "regression")
             if any(r["set"] == s for r in runs)]
     return f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Grounded Support Agent: evaluation results</title>
@@ -87,15 +90,16 @@ a{{color:#2447c9}}</style><main>
 <a href="https://github.com/superrrCode/grounded-support-agent/blob/eval-cycle/docs/FAILURES.md">Failure analysis</a> ·
 <a href="https://github.com/superrrCode/grounded-support-agent/blob/eval-cycle/results/latest.json">Raw results</a></p>
 {''.join(table(runs, s) for s in sets)}
-{failures(runs, 'hybrid_rerank', 'test_sealed')}
+{failures(runs, 'hybrid_rerank', 'test_sealed_v2')}
 </main></html>"""
 
 
 if __name__ == "__main__":
     results = json.loads((ROOT / "results" / "latest.json").read_text())
-    extra = ROOT / "results" / "llm.json"
-    if extra.exists():
-        results["runs"] += json.loads(extra.read_text())["runs"]
+    for name in ("llm_v2.json", "llm.json"):
+        extra = ROOT / "results" / name
+        if extra.exists():
+            results["runs"] += json.loads(extra.read_text())["runs"]
     (ROOT / "docs").mkdir(exist_ok=True)
     (ROOT / "docs" / "index.html").write_text(build(results))
     print("wrote docs/index.html")

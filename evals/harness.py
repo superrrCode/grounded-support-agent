@@ -21,7 +21,7 @@ from app.grounding import unsupported_sentence
 from app.semantic import clear_memos
 
 SETS = Path(__file__).with_name("sets")
-REPORTING = ("regression", "heldout_v1", "stress", "test_sealed")
+REPORTING = ("regression", "heldout_v1", "stress", "test_sealed", "test_sealed_v2")
 RESULTS = Path(__file__).resolve().parent.parent / "results"
 
 
@@ -30,8 +30,12 @@ def load_set(name: str) -> list[dict]:
 
 
 def verify_sealed() -> bool:
-    expected = (SETS / "test_sealed.sha256").read_text().split()[0]
-    return hashlib.sha256((SETS / "test_sealed.jsonl").read_bytes()).hexdigest() == expected
+    """Every sealed set must still match the hash committed with it."""
+    for sha in SETS.glob("test_sealed*.sha256"):
+        expected = sha.read_text().split()[0]
+        if hashlib.sha256(sha.with_suffix(".jsonl").read_bytes()).hexdigest() != expected:
+            return False
+    return True
 
 
 def grade(case: dict, out: dict) -> str:

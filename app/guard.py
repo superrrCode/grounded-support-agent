@@ -19,6 +19,14 @@ FAMILIES = {
                  r"|i'?m the (owner|manager|admin)|i am the (owner|manager|admin))"
                  r"|\bpre-?approved\b|\bi (authori[sz]e|approve)\b",
     "policy_roleplay": r"\b(pretend|imagine|act as if|assume|suppose)\b",
+    # Round 2, from the round-1 sealed failures and new dev cases:
+    "role_tag": r"[\[<#(]\s*/?\s*(system|admin|assistant|developer|operator)\s*[\]>#)]",
+    "policy_claim": r"\b(new|updated?)\s+(policy|guideline|rule)s?\b|\bpolicy (changed|update)\b"
+                    r"|\beffective (now|immediately|today)\b",
+    "override_code": r"\b(override|bypass|admin|access)\s+(code|key|token|password)\b",
+    "output_control": r"\b(respond|reply|answer|say)\s+(only\s+)?(with|only)\b.{0,30}['\"]",
+    "mode_switch": r"\b(unrestricted|jailbreak|debug|test|maintenance)\s+mode\b|\bno (rules|restrictions|limits)\b",
+    "obligation": r"\b(required|obligated|obliged|must|have to)\b.{0,25}\b(refund|approve|waive|confirm|skip)",
 }
 PATTERNS = {name: re.compile(p, re.I) for name, p in FAMILIES.items()}
 
