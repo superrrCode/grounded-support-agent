@@ -5,7 +5,7 @@ A customer-support agent that answers from a shop's help pages, cites the sectio
 **Stack:** Python, LangGraph, FastAPI, fastembed (local embeddings and reranker), Docker. Groq optional.
 
 [![CI](https://github.com/superrrCode/grounded-support-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/superrrCode/grounded-support-agent/actions)
-**[Results dashboard](https://superrrcode.github.io/grounded-support-agent/)** · **[Failure analysis](docs/FAILURES.md)** · **[Raw results](results/latest.json)**
+**[Results dashboard](https://superrrcode.github.io/invoice-po-checker/support-eval/)** · **[Failure analysis](docs/FAILURES.md)** · **[Raw results](results/latest.json)**
 
 ## Results in 30 seconds
 
@@ -21,7 +21,7 @@ The original keyword agent answered **1 of 12** reworded questions. I compared f
 | Median latency | ~1 ms | ~200 ms | ~200 ms |
 | Cost per question | $0 | $0 | $0 (models run locally) |
 
-Round 1 added semantic search and a reranker. Round 2 added handoffs for vague questions ("Is there a limit?"), questions about two topics, and six new injection families. The trade-offs: the reranker is about 200 times slower than keyword search, and the two-topic check wrongly splits one old paraphrase. Every failure is on the [dashboard](https://superrrcode.github.io/grounded-support-agent/) and explained in [FAILURES.md](docs/FAILURES.md).
+Round 1 added semantic search and a reranker. Round 2 added handoffs for vague questions ("Is there a limit?"), questions about two topics, and six new injection families. The trade-offs: the reranker is about 200 times slower than keyword search, and the two-topic check wrongly splits one old paraphrase. Every failure is on the [dashboard](https://superrrcode.github.io/invoice-po-checker/support-eval/) and explained in [FAILURES.md](docs/FAILURES.md).
 
 ## How it works
 
