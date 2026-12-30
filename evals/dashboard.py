@@ -86,9 +86,9 @@ tr.cat th,tr.cat td{{color:var(--soft);font-size:13px}}.bar{{display:inline-bloc
 a{{color:#2447c9}}</style><main>
 <h1>Grounded Support Agent: evaluation results</h1>
 <p>Same questions, same grading, four retrieval modes. Thresholds were picked on the dev set only. Bars show the rate; the bracket is the 95% confidence range, which is wide because each category has 3–16 cases. Cost is $0 because every model runs locally; tokens are counted only when an LLM writes the answer.</p>
-<p><a href="https://github.com/superrrCode/grounded-support-agent/tree/eval-cycle">Source</a> ·
-<a href="https://github.com/superrrCode/grounded-support-agent/blob/eval-cycle/docs/FAILURES.md">Failure analysis</a> ·
-<a href="https://github.com/superrrCode/grounded-support-agent/blob/eval-cycle/results/latest.json">Raw results</a></p>
+<p><a href="https://github.com/superrrCode/grounded-support-agent/tree/main">Source</a> ·
+<a href="https://github.com/superrrCode/grounded-support-agent/blob/main/docs/FAILURES.md">Failure analysis</a> ·
+<a href="https://github.com/superrrCode/grounded-support-agent/blob/main/results/latest.json">Raw results</a></p>
 {''.join(table(runs, s) for s in sets)}
 {failures(runs, 'hybrid_rerank', 'test_sealed_v2')}
 </main></html>"""
