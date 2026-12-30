@@ -1,19 +1,23 @@
 """HTTP API and a one-page chat."""
+import json
 import logging
+import os
 import time
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
-from .agent import build_agent
+from .agent import build_agent, tuned_settings
 from .llm import groq_llm
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("api")
 app = FastAPI(title="Grounded Support Agent")
 llm = groq_llm()
-agent = build_agent(llm)
+MODE = os.getenv("RETRIEVAL_MODE", "keyword")  # keyword needs no model download; see README for the trade-off
+agent = build_agent(llm, settings=tuned_settings(MODE))
 
 
 class Ask(BaseModel):
@@ -23,7 +27,7 @@ class Ask(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "llm": llm is not None}
+    return {"ok": True, "llm": llm is not None, "mode": MODE}
 
 
 @app.post("/ask")
@@ -31,23 +35,21 @@ def ask(body: Ask):
     start = time.perf_counter()
     result = agent.invoke({"question": body.question, "email": body.email})
     ms = round((time.perf_counter() - start) * 1000, 1)
-    # The question itself is not logged: it may contain personal details.
-    log.info("escalated=%s reason=%s ms=%s", result["escalated"], result.get("reason"), ms)
-    sources = [f"{p['source']}: {p['heading']}" for p in result.get("passages", [])]
-    return {"answer": result["answer"], "escalated": result["escalated"],
-            "reason": result.get("reason"), "sources": sources, "ms": ms}
+    # One JSON line per request. The question is not logged: it may contain personal details.
+    log.info(json.dumps({"event": "ask", "mode": MODE, "escalated": result["escalated"],
+                         "reason": result.get("reason"), "confidence": result.get("confidence"), "ms": ms}))
+    passages = result.get("passages", [])
+    # Sources back an answer, so a handoff has none. "considered" shows what the search saw.
+    sources = [] if result["escalated"] else [f"{p['source']}: {p['heading']}" for p in passages]
+    considered = [{k: p[k] for k in ("heading", "coverage", "similarity", "rerank") if k in p} for p in passages]
+    return {"answer": result["answer"], "escalated": result["escalated"], "reason": result.get("reason"),
+            "confidence": result.get("confidence"), "citations": result.get("citations", []),
+            "sources": sources, "considered": considered, "ms": ms}
 
 
-PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Support agent</title><style>body{font:16px system-ui;max-width:640px;margin:40px auto;padding:0 16px}
-input{width:100%;padding:10px;margin:6px 0;box-sizing:border-box}button{padding:10px 18px}pre{white-space:pre-wrap}</style>
-<h1>Support agent</h1><form id="f"><input id="q" placeholder="Ask about returns, shipping or an order" required>
-<input id="e" placeholder="Email (only for order questions)"><button>Ask</button></form><pre id="out"></pre>
-<script>f.onsubmit=async ev=>{ev.preventDefault();out.textContent='Thinking...';
-const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q.value,email:e.value})});
-const d=await r.json();out.textContent=r.ok?d.answer+(d.sources.length?'\\n\\nSources:\\n'+d.sources.join('\\n'):''):'Please enter a shorter question.'}</script>"""
+PAGE = Path(__file__).with_name("static") / "index.html"
 
 
 @app.get("/", response_class=HTMLResponse)
 def page():
-    return PAGE
+    return PAGE.read_text(encoding="utf-8")

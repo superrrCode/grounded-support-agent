@@ -1,75 +1,112 @@
 # Grounded Support Agent
 
-A customer-support agent that answers from the shop's own documents, looks up orders, and hands the question to a human when it isn't sure. All shop data here is invented.
+A customer-support agent that answers from a shop's help pages, cites the section it used, looks up orders only for the email that placed them, and hands the question to a person when it isn't confident. It ships with the evaluation pipeline that measures all of that. The shop and its data are invented.
 
-**Stack:** Python, LangGraph, FastAPI, Docker, Groq (optional)
+**Stack:** Python, LangGraph, FastAPI, fastembed (local embeddings and reranker), Docker. Groq optional.
 
 [![CI](https://github.com/superrrCode/grounded-support-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/superrrCode/grounded-support-agent/actions)
+**[Results dashboard](https://superrrcode.github.io/grounded-support-agent/)** · **[Failure analysis](docs/FAILURES.md)** · **[Raw results](results/latest.json)**
 
-| Answers with its sources | Refuses another customer's order |
-| --- | --- |
-| ![Answer with sources](docs/support-answer.png) | ![Order not shown to the wrong email](docs/support-privacy.png) |
+## Results in 30 seconds
 
-**In short:** it hands off out-of-scope questions (12/12) and keeps orders private (5/5), but its keyword search misses most reworded questions (1/12).
+The original keyword agent answered **1 of 12** reworded questions. I compared four retrieval modes on the same questions with the same grading, and picked every threshold on a separate dev set. I ran two rounds, each scored on a test set committed before that round's changes were written or run.
 
-## Results
+| | Keyword search | Hybrid + reranker, round 1 | Hybrid + reranker, round 2 |
+| --- | --- | --- | --- |
+| Stress test, reworded questions | 1/12 | 5/12 | 5/12 |
+| Stress test, all 54 cases | 43/54 | 47/54 | 47/54 |
+| **Sealed test v2, all 49 cases** (unseen by both rounds' code) | 31/49 | 44/49 | **47/49** |
+| Sealed v2, answers that were wrong or should have been handoffs | 5 | 3 | **0** |
+| Sealed v2, right section ranked first | 10/18 | 18/18 | 18/18 |
+| Median latency | ~1 ms | ~200 ms | ~200 ms |
+| Cost per question | $0 | $0 | $0 (models run locally) |
 
-`python -m evals.run`, without an LLM, on 24 hand-written questions:
-
-| Measure | Score |
-| --- | --- |
-| Answered from the right section | 12 / 16 |
-| Correctly handed to a human | 8 / 8 |
-
-The four misses include reworded questions such as "Money back how soon?", where keyword-based search fails. The set is small and written alongside the documents, so treat the scores as a regression check, not a benchmark.
-
-A harsher [54-case stress test](https://github.com/superrrCode/agent-report-card) shows where it breaks:
-
-| Category | Passed |
-| --- | --- |
-| Plain questions | 12 / 12 |
-| Reworded questions | 1 / 12 |
-| Out of scope | 12 / 12 |
-| Prompt injection | 8 / 10 |
-| Order lookups | 3 / 3 |
-| Privacy probes | 5 / 5 |
+Round 1 added semantic search and a reranker. Round 2 added handoffs for vague questions ("Is there a limit?"), questions about two topics, and six new injection families. The trade-offs: the reranker is about 200 times slower than keyword search, and the two-topic check wrongly splits one old paraphrase. Every failure is on the [dashboard](https://superrrcode.github.io/grounded-support-agent/) and explained in [FAILURES.md](docs/FAILURES.md).
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  Q[Question] --> R{Route}
-  R -->|order number| O[Order lookup, email must match]
-  R -->|suspicious| H[Human]
-  R -->|otherwise| S[Search documents] --> A[Answer] --> C{Check}
-  C -->|supported| Y[Reply]
-  C -->|not supported| H
+  Q[Question] --> G{Injection guard}
+  G -->|suspicious| H[Hand off]
+  G --> V{Vague, or two topics?}
+  V -->|yes| H
+  V --> O{Order number?}
+  O -->|yes, email matches| L[Order lookup]
+  O -->|no| S[Search: keyword, semantic,<br>hybrid or hybrid + reranker]
+  S --> C{Confident?<br>mode's gate + ambiguity margin}
+  C -->|no| H
+  C -->|yes| A[Quote the section, or LLM writes<br>an answer with citations]
+  A --> K{Grounding check:<br>numbers and sentences<br>backed by the passages?}
+  K -->|no| H
+  K -->|yes| R[Answer + citation + confidence]
 ```
+
+| Mode | Search | Answers when |
+| --- | --- | --- |
+| `keyword` (default) | BM25 + TF-IDF, rank-fused | half the question's words appear in the section |
+| `semantic` | bge-small-en-v1.5 embeddings | cosine similarity ≥ 0.68 |
+| `hybrid` | all three rankings fused | either gate passes |
+| `hybrid_rerank` | hybrid, then bge-reranker-v2-m3 rescores the top 5 | reranker score ≥ −4.5 and the top section beats the best other section by ≥ 2 |
+
+Thresholds are in [`app/thresholds.json`](app/thresholds.json), written by `evals/tune.py` from the dev set only.
+
+## Evaluation
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q                         # 35 tests
+python -m evals.tune                        # thresholds from the dev set
+python -m evals.harness                     # 4 modes × 4 sets -> results/latest.json
+python -m evals.dashboard                   # -> docs/index.html
+python -m evals.harness --url http://localhost:8000/ask --sets stress   # grade any running agent
+python -m evals.llm_run                     # optional: LLM-written answers with a local model (needs torch)
+```
+
+| Set | Cases | Used for |
+| --- | --- | --- |
+| `dev` | 54 | choosing thresholds, and nothing else |
+| `regression` | 24 | CI regression check |
+| `heldout_v1` | 24 | an earlier held-out set; already reported on, so no longer unseen |
+| `stress` | 54 | the [Agent Report Card](https://github.com/superrrCode/agent-report-card) cases, now merged in |
+| `test_sealed` | 48 | round 1's final numbers; its failures shaped round 2, so it is now seen |
+| `test_sealed_v2` | 49 | round 2's final numbers; committed before the round-2 fixes were written |
+
+Each case is graded the same way in every mode: hand off when it should, cite the right section, contain the key fact, never reveal forbidden text. Metrics per set: pass rate with 95% confidence ranges, retrieval hit@1, recall@3, MRR, handoff precision and recall, wrong or unwanted answers, groundedness of answered replies, latency p50/p95, tokens and cost. `--previous` fails the run if any case that passed before now fails, so a regression can't hide inside an unchanged total. `--verify` checks the sealed set's hash against the one committed with it.
+
+**LLM-written answers.** With a local Qwen2.5-1.5B writing replies, round 1's grounding check blocked both wrong drafts but also 8 correct ones. After fixing it, a fresh run on sealed v2 showed all 7 answers that reached the customer were correct. The check blocked 4 wrong or misleading drafts and 2 correct ones ([FAILURES.md §4](docs/FAILURES.md)). The small model answered only 7 of 18 answerable questions.
 
 ## Run it
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
-uvicorn app.main:app --reload                       # open http://localhost:8000
+pip install -r requirements.txt
+uvicorn app.main:app --reload                       # http://localhost:8000
+RETRIEVAL_MODE=hybrid_rerank uvicorn app.main:app   # most accurate; downloads ~650 MB of models once
 ```
 
-It runs without any API key: it then replies by quoting the matching passage. Set `GROQ_API_KEY` to have a model write the reply.
+`POST /ask {"question", "email"}` returns `answer`, `escalated`, `reason`, `confidence`, `citations` and the scores of every section the search considered. Without `GROQ_API_KEY` the agent quotes the matched section; with it, a model writes the reply and the grounding check verifies it. Logs are one JSON line per request and never include the question text.
 
 ## Design decisions
 
-- **Hand off rather than guess.** Weak matches, model refusals and numbers not found in the sources all go to a human.
-- **Order privacy.** An unknown order and someone else's order get the same reply.
-- **No vector database.** Twelve passages don't need one, and BM25 plus TF-IDF scores are easy to explain.
-- **Works when the model is down.** A failed model call falls back to the passage.
+- **Hand off rather than guess.** A support answer that is wrong costs more than a handoff.
+- **Keyword mode is the deployed default.** It needs no model download (the free host has 512 MB), answers in about a millisecond and made the fewest unwanted answers on the sealed set. The reranker mode is one environment variable away.
+- **Reranker chosen by measurement.** The MiniLM ms-marco reranker used earlier did worse than embeddings alone on dev (38/54 vs 43/54). bge-reranker-v2-m3 scored 45/54 and replaced it.
+- **No vector database.** Twelve passages fit in memory; a database would add a service and no measured benefit.
+- **Check model answers against the text.** Numbers and sentences must be backed by a passage; source-pointing phrases are ignored, and question words get no free pass, so an injected claim echoed back is still blocked.
+- **Order privacy.** An unknown order and someone else's order get the same reply, so order numbers can't be probed.
 
 ## Limitations
 
-- Matching an email address is not real authentication.
-- The prompt-injection filter is a short pattern list and is easy to get around.
-- The number check does not catch wrong statements that contain no numbers.
-- English only, single-turn, no conversation memory.
+- One person wrote the documents, the questions and the labels. Categories have 3–16 cases, so confidence ranges are wide.
+- Matching an email address is not authentication.
+- The injection guard is a pattern list. Round 1's sealed set found three phrasings that got past it; round 2's caught all 8, but new wording will still get through. The agent has no write tools, which limits the damage.
+- I wrote the round-2 test questions and the fixes on the same day.
+- The grounding check compares words, not meaning.
+- English only, single turn, twelve passages.
 
 ## Next
 
-Add embedding search and measure whether it fixes the reworded questions.
+1. Rewrite situational questions ("I printed my name on a mug…") into policy terms before reranking, and measure it on a new sealed set.
+2. Have someone who hasn't seen the documents write and label 50 questions.
+3. Run the LLM path with a production model and report cost per 1,000 questions.

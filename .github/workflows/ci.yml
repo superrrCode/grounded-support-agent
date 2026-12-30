@@ -6,7 +6,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
+        with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
-      - run: python -m evals.run
+      - name: Sealed test set unchanged
+        run: python -m evals.harness --verify
+      - name: No case that passed before fails now (keyword mode, no model download)
+        run: python -m evals.harness --modes keyword --sets regression stress test_sealed --previous results/latest.json --out /tmp/ci.json
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t agent . && docker run -d -p 8000:8000 --name agent agent && sleep 5 && curl -sf localhost:8000/health

@@ -1,0 +1,16 @@
+{
+ "keyword": {
+  "min_coverage": 0.5
+ },
+ "semantic": {
+  "min_similarity": 0.68
+ },
+ "hybrid": {
+  "min_coverage": 0.7,
+  "min_similarity": 0.66
+ },
+ "hybrid_rerank": {
+  "min_rerank": -4.5,
+  "min_margin": 2
+ }
+}
